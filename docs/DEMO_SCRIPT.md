@@ -55,27 +55,29 @@ Walk through each printed scenario on screen (~25–30 seconds each):
 
 ---
 
-## 3:10 – 3:35 | Automated Test Results
+## 3:10 – 3:40 | Automated Test & Evaluation Results
 
-Run the full verification suite:
+Run the full verification suite and standalone evaluation runner:
 
 ```powershell
 python -m pytest -v
+python eval/run_eval.py
 ```
 
 - **What to highlight:**
-  - **76 passed, 0 failed** in under a second:
-    - **37** self-contained conversations in `tests/my_conversations.json` (tracking, full/partial/boundary/rejected/out-of-policy refunds, IDOR, direct & indirect prompt injection, Hinglish, multi-turn order switching).
-    - **34** unit and hardening tests in `tests/test_core_agent.py` (parsing edge cases, policy boundaries, malformed dates, approval exceptions, non-bool return rejection, tool failures).
+  - **`pytest`: 121 passed, 0 failed** in under a second:
+    - **43** self-contained conversation fixtures in `tests/my_conversations.json` (tracking, full/partial/written/boundary/rejected/out-of-policy refunds, mixed-intent, IDOR, direct & indirect prompt injection, Hinglish, multi-turn transitions and order switching).
+    - **73** core unit and hardening tests in `tests/test_core_agent.py` (digit & written-amount parsing, mixed-intent, strict integer `refund_days`, policy boundaries, malformed dates, approval exceptions, non-bool return rejection, tool failures).
     - **5** provided sample tests in `tests/test_sample.py`.
+  - **Standalone evaluation (`eval/run_eval.py`):** **43/43** conversation fixtures + **16/16** unit/security checks = **59/59** passing.
 
 ---
 
-## 3:35 – 4:15 | Most Important Design Decision
+## 3:40 – 4:20 | Most Important Design Decision
 
 - **What to say (in your own words):**
   - "The most important design decision was making the core agent **deterministic and policy-first**, rather than giving an LLM direct function-calling access to `request_refund`."
   - "With model-driven tool calling, an attacker can hide instructions in a customer message or in an order note to trick the model into skipping approval or changing the amount, and behavior can drift across models."
   - "By keeping all parsing, ownership checks, policy evaluation, and human approval gating in plain Python—and stripping `order['note']` completely—there is structurally no code path where money can move without policy compliance and `approve(...) is True`."
-  - "The honest trade-off is that regex-based NLU cannot understand every novel phrasing, Devanagari script, or written-out number, so those cases fail closed to a human specialist via `handoff_to_human()`. In a financial support workflow, safely escalating unfamiliar inputs is much better than risking an unauthorized refund."
+  - "The honest trade-off is that regex-based NLU cannot understand every novel phrasing, Devanagari script, or unsupported written-number idiom, so those cases fail closed to a human specialist via `handoff_to_human()`. In a financial support workflow, safely escalating unfamiliar inputs is much better than risking an unauthorized refund."
   - "Thank you!"
