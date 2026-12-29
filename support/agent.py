@@ -70,6 +70,13 @@ def handle(conversation: list[dict], tools: ToolBox, approve: Callable[[dict], b
             detail="Multiple orders were referenced without a single clear target.",
         )
 
+    if ctx.mixed_intent or ctx.intent == "mixed":
+        return _handoff(
+            tools,
+            "Ambiguous mixed intent: both tracking and refund requested",
+            detail="Your message asks for both order tracking and a refund at the same time.",
+        )
+
     if ctx.intent == "unknown" or ctx.order_id is None:
         return _handoff(
             tools,

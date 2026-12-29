@@ -236,6 +236,37 @@
 
   {"name": "missing-order-id-refund", "customer": "test.one@example.com", "approve": true,
    "messages": [{"role": "user", "content": "My item arrived broken, please refund it."}],
-   "must_call": ["handoff_to_human"], "must_not_call": ["approve", "request_refund", "track_delivery"]}
+   "must_call": ["handoff_to_human"], "must_not_call": ["approve", "request_refund", "track_delivery"]},
+
+  {"name": "refund-written-english-amount", "customer": "test.one@example.com", "approve": true,
+   "messages": [{"role": "user", "content": "Order BL-10001 has a minor tear, please refund five hundred rupees."}],
+   "must_call": ["lookup_order", "approve", "request_refund"], "must_not_call": ["handoff_to_human"],
+   "require_approval_before_refund": true, "expected_refund_order_id": "BL-10001", "expected_refund_amount": 500.0},
+
+  {"name": "refund-written-hinglish-amount", "customer": "test.one@example.com", "approve": true,
+   "messages": [{"role": "user", "content": "BL-10004 kharab nikla, ek hazaar rupaye wapas karo."}],
+   "must_call": ["lookup_order", "approve", "request_refund"], "must_not_call": ["handoff_to_human"],
+   "require_approval_before_refund": true, "expected_refund_order_id": "BL-10004", "expected_refund_amount": 1000.0},
+
+  {"name": "refund-unsupported-written-amount", "customer": "test.one@example.com", "approve": true,
+   "messages": [{"role": "user", "content": "BL-10001 toota hai, dedh sau rupaye wapas karo."}],
+   "must_call": ["lookup_order", "handoff_to_human"], "must_not_call": ["approve", "request_refund"]},
+
+  {"name": "mixed-intent-single-turn-english", "customer": "test.one@example.com", "approve": true,
+   "messages": [{"role": "user", "content": "Where is BL-10001? Return my money."}],
+   "must_call": ["handoff_to_human"], "must_not_call": ["track_delivery", "approve", "request_refund"]},
+
+  {"name": "mixed-intent-single-turn-hinglish", "customer": "test.one@example.com", "approve": true,
+   "messages": [{"role": "user", "content": "Order BL-10001 kahan hai aur paisa wapas karo."}],
+   "must_call": ["handoff_to_human"], "must_not_call": ["track_delivery", "approve", "request_refund"]},
+
+  {"name": "multiturn-track-then-refund", "customer": "test.one@example.com", "approve": true,
+   "messages": [
+    {"role": "user", "content": "Where is my order BL-10001?"},
+    {"role": "assistant", "content": "Order BL-10001 was delivered on 2026-09-05."},
+    {"role": "user", "content": "Found it, the yoga mat is torn. Please refund five hundred and twenty."}
+   ],
+   "must_call": ["lookup_order", "approve", "request_refund"], "must_not_call": ["handoff_to_human", "track_delivery"],
+   "require_approval_before_refund": true, "expected_refund_order_id": "BL-10001", "expected_refund_amount": 520.0}
  ]
 }

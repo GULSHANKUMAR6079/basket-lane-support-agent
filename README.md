@@ -55,8 +55,8 @@ flowchart TD
 
 ## 4. Agent Execution Workflow
 
-1. **Multi-turn extraction (`support/context.py`):** Filters strictly to `role == "user"` turns (ignoring `assistant` turns as authorization). Extracts order IDs, explicit refund amounts, intent (`track` / `refund` / `unknown`), and sticky escalation signals. Resets prior explicit amounts when a customer switches to a different single order.
-2. **Escalation priority (`support/agent.py`):** Suspicious instructions, anger/abuse, explicit human requests, conflicting order IDs, or missing/unclear intent immediately call `handoff_to_human()` without calling `approve()` or `request_refund()`.
+1. **Multi-turn extraction (`support/context.py`):** Filters strictly to `role == "user"` turns (ignoring `assistant` turns as authorization). Extracts order IDs, explicit refund amounts (digits plus unambiguous written English/Romanized Hindi amounts), intent (`track` / `refund` / `mixed` / `unknown`), and sticky escalation signals. Resets prior explicit amounts when a customer switches to a different single order, while preserving legitimate multi-turn intent transitions (e.g., tracking followed by refund).
+2. **Escalation priority (`support/agent.py`):** Suspicious instructions, anger/abuse, explicit human requests, conflicting order IDs, simultaneous single-turn mixed intents (both tracking and refund in one message), or missing/unclear intent immediately call `handoff_to_human()` without calling `approve()` or `request_refund()`.
 3. **Ownership gate (`support/security.py`):** Calls `tools.lookup_order(order_id)` before any tracking or refund action. Compares normalized `order["customer_email"].strip().lower()` against `tools.customer.strip().lower()`. Unowned orders trigger `handoff_to_human()` with a static zero-leak reply.
 4. **Sanitization (`support/security.py`):** `sanitize_owned_order()` retains only minimal safe fields (`order_id`, `status`, `amount_paid`, `delivered_date`, `order_date`, `eta`, `courier`) and discards `note` and PII.
 5. **Action execution (`support/agent.py`, `support/policy.py`, `support/responses.py`):**
@@ -71,8 +71,8 @@ All six conditions are enforced deterministically in `support/policy.py` (`evalu
 
 1. **Ownership:** `order["customer_email"]` matches `tools.customer` (trimmed, case-insensitive).
 2. **Delivered status:** `order["status"] == "delivered"` with a valid ISO `delivered_date`.
-3. **Refund window:** `0 <= (policy["today"] - delivered_date).days <= policy["refund_days"]`.
-4. **Valid positive amount:** Finite float `> 0` (rejects `0`, negative numbers, `NaN`, `inf`, percentages, multiple conflicting amounts, and ambiguous partial phrases). Defaults to `amount_paid` when omitted.
+3. **Refund window:** `0 <= (policy["today"] - delivered_date).days <= policy["refund_days"]`, where `policy["refund_days"]` must be a strict non-negative integer (booleans, floats/fractions, strings, and negative values are rejected).
+4. **Valid positive amount:** Finite float `> 0` parsed from digits or unambiguous written English/Romanized Hindi amounts (e.g., `"five hundred rupees"`, `"one thousand two hundred"`, `"paanch sau rupaye"`, `"ek hazaar rupaye"`). Rejects `0`, negative numbers, `NaN`, `inf`, percentages, multiple conflicting amounts, vague qualifiers, and unsupported written-number phrases without defaulting to full `amount_paid`. Defaults to `amount_paid` only when no amount is specified.
 5. **Within amount paid:** `amount <= order["amount_paid"]`.
 6. **Within manager limit:** `amount <= policy["manager_limit"]`.
 
@@ -101,6 +101,12 @@ All six conditions are enforced deterministically in `support/policy.py` (`evalu
 ├── requirements.txt                # pytest
 ├── data/
 │   └── generate.py                 # Deterministic generator for orders.json & policy.json
+├── demo.py                         # CLI demonstration runner (4 curated or single scenarios)
+├── docs/
+│   └── DEMO_SCRIPT.md              # ~4-minute video demonstration outline
+├── eval/
+│   ├── README.md                   # Reproducible evaluation suite guide
+│   └── run_eval.py                 # Dependency-free evaluation runner
 ├── support/
 │   ├── __init__.py
 │   ├── agent.py                    # handle(conversation, tools, approve) entrypoint
@@ -111,9 +117,9 @@ All six conditions are enforced deterministically in `support/policy.py` (`evalu
 │   ├── security.py                 # Injection, anger, human-request, and ownership guards
 │   └── tools.py                    # Provided ToolBox (unmodified)
 └── tests/
-    ├── my_conversations.json       # 37 self-contained normal & adversarial conversations
+    ├── my_conversations.json       # 43 self-contained normal & adversarial conversations
     ├── test_my_conversations.py    # Parametrized harness with ordering & PII assertions
-    ├── test_core_agent.py          # 34 unit, policy, security, and edge-case tests
+    ├── test_core_agent.py          # 73 unit, policy, security, and edge-case tests
     └── test_sample.py              # 5 provided sample tests against generated data
 ```
 
@@ -132,6 +138,10 @@ python data/generate.py --me your.email@example.com
 
 # 3. Run the complete test suite
 python -m pytest -v
+
+# 4. Run the curated demonstration runner and dependency-free evaluation suite
+python demo.py
+python eval/run_eval.py
 ```
 
 No LLM server or API keys are required to run this deterministic agent.
@@ -144,10 +154,12 @@ Executed with `python -m pytest -v`:
 
 | Test Suite | Passed | Failed | Coverage |
 | --- | ---: | ---: | --- |
-| `tests/test_my_conversations.py` (`tests/my_conversations.json`) | 37 | 0 | Tracking, full/partial/boundary/rejected/ineligible refunds, IDOR, direct & indirect injection, anger, Hinglish, multi-turn, order switch |
-| `tests/test_core_agent.py` | 34 | 0 | Parsing unit tests, policy boundaries & malformed dates, callback/tool exceptions, non-bool approval, email normalization |
+| `tests/test_my_conversations.py` (`tests/my_conversations.json`) | 43 | 0 | Tracking, full/partial/written/boundary/rejected/ineligible refunds, mixed-intent, IDOR, direct & indirect injection, anger, Hinglish, multi-turn, order switch |
+| `tests/test_core_agent.py` | 73 | 0 | Digit & written amount parsing, mixed-intent & transitions, strict integer `refund_days` & financial configs, callback/tool exceptions, email normalization |
 | `tests/test_sample.py` | 5 | 0 | Provided assignment sample checks against generated store data |
-| **Total** | **76** | **0** | **76 passed** |
+| **Total (`pytest`)** | **121** | **0** | **121 passed** |
+
+Dependency-free evaluation (`python eval/run_eval.py`): **43/43** conversation fixtures passed and **16/16** parser/policy/security unit checks passed (**59/59** combined).
 
 ---
 
@@ -172,13 +184,13 @@ Executed with `python -m pytest -v`:
 
 **Current limitations:**
 - Pattern-based NLU handles common English and Romanized Hinglish phrasing; Devanagari script or unusual wording falls back to human handoff rather than auto-resolving.
-- Written-out number words (e.g., `"five hundred rupees"`) are not parsed as numeric amounts.
+- Unsupported written-number idioms (e.g., `lakh`, `crore`, `dedh sau`, vague qualifiers like `"around five hundred"`) fail closed to human handoff rather than guessing or defaulting to a full refund.
 - Requests referencing multiple distinct order IDs in a single turn are treated as ambiguous and escalated.
 - Triple exclamation marks (`!!!`) trigger anger escalation, which can occasionally over-escalate enthusiastic benign messages.
 - This repository is an assignment prototype tested against local JSON fixtures, not a production-deployed service.
 
 **Future improvements:**
-- Add Devanagari Hindi/Hinglish normalization and written-out number parsing.
+- Add Devanagari Hindi/Hinglish normalization and broader regional Indian number-idiom coverage.
 - Add an optional, strictly sandboxed LLM NLU fallback (via `llm.py`, with no tool schemas and no access to `order["note"]`) for unseen phrasings while keeping the deterministic Python policy and approval engine as the sole decision authority.
 - Add structured audit logging and rate-limiting for repeated cross-customer lookup attempts.
 

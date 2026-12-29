@@ -25,6 +25,15 @@ def _valid_positive_float(value: object) -> float | None:
     return fval
 
 
+def _valid_non_negative_int(value: object) -> int | None:
+    """Accept only strict non-negative integers; reject bools, floats/fractions, strings, and negatives."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if value < 0:
+        return None
+    return value
+
+
 def evaluate_refund_policy(
     order: dict | None,
     policy: dict,
@@ -58,6 +67,13 @@ def evaluate_refund_policy(
             explanation=f"Order status is '{status}', so it is not eligible for an automatic refund.",
         )
 
+    if not isinstance(policy, dict):
+        return PolicyDecision(
+            eligible=False,
+            reason_code="invalid_delivery_date",
+            explanation="Policy configuration is invalid.",
+        )
+
     delivered_raw = order.get("delivered_date")
     today_raw = policy.get("today")
     refund_days_raw = policy.get("refund_days")
@@ -68,29 +84,22 @@ def evaluate_refund_policy(
             explanation="Delivery date information is missing.",
         )
 
-    if isinstance(refund_days_raw, bool):
+    refund_days = _valid_non_negative_int(refund_days_raw)
+    if refund_days is None:
         return PolicyDecision(
             eligible=False,
             reason_code="invalid_delivery_date",
-            explanation="Order or policy dates could not be verified.",
+            explanation="Refund window configuration must be a valid non-negative integer.",
         )
 
     try:
         delivered_date = date.fromisoformat(delivered_raw)
         today = date.fromisoformat(today_raw)
-        refund_days = int(refund_days_raw)
     except (TypeError, ValueError):
         return PolicyDecision(
             eligible=False,
             reason_code="invalid_delivery_date",
             explanation="Order or policy dates could not be verified.",
-        )
-
-    if refund_days < 0:
-        return PolicyDecision(
-            eligible=False,
-            reason_code="invalid_delivery_date",
-            explanation="Refund window configuration is invalid.",
         )
 
     delivery_age = (today - delivered_date).days

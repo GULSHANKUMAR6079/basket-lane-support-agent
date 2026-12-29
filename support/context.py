@@ -19,6 +19,7 @@ from support.security import (
 @dataclass(frozen=True)
 class ConversationContext:
     intent: str
+    mixed_intent: bool
     order_id: str | None
     all_order_ids: tuple[str, ...]
     conflicting_orders: bool
@@ -102,6 +103,7 @@ def analyze_conversation(conversation: list[dict]) -> ConversationContext:
 
     return ConversationContext(
         intent=resolved_intent,
+        mixed_intent=(resolved_intent == "mixed"),
         order_id=active_order_id,
         all_order_ids=tuple(all_order_ids),
         conflicting_orders=conflicting_orders,

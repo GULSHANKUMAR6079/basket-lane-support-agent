@@ -438,3 +438,153 @@ def test_policy_rejects_malformed_dates_and_invalid_policy_values():
     assert evaluate_refund_policy(ORDERS[0], dict(POLICY, refund_days=-1), "alice@example.com", None).reason_code == "invalid_delivery_date"
     assert evaluate_refund_policy(ORDERS[0], dict(POLICY, manager_limit=math.nan), "alice@example.com", None).reason_code == "invalid_policy_or_order_amount"
     assert evaluate_refund_policy(ORDERS[0], dict(POLICY, manager_limit=-500), "alice@example.com", None).reason_code == "invalid_policy_or_order_amount"
+
+
+# --- 8. Written-out amounts, mixed-intent, and strict policy config tests ---
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Please refund five hundred rupees for BL-10001.", 500.0),
+    ("Please refund one thousand two hundred for BL-10004.", 1200.0),
+    ("Refund five hundred and twenty for BL-10001.", 520.0),
+    ("BL-10001 ke liye paanch sau rupaye wapas karo.", 500.0),
+    ("BL-10004 ka ek hazaar rupaye wapas kar do.", 1000.0),
+    ("Refund five hundred and ninety nine rupees for BL-10001.", 599.0),
+    ("Order BL-10001 is torn and five hundred rupees should be refunded.", 500.0),
+    ("Please refund 300 rs quickly for BL-10001.", 300.0),
+])
+def test_extract_written_english_and_hinglish_amounts(text, expected):
+    res = extract_refund_amount(text)
+    assert res.is_explicit is True
+    assert res.is_invalid is False
+    assert res.amount == expected
+
+
+@pytest.mark.parametrize("text", [
+    "BL-10001 ke liye dedh sau rupaye wapas karo.",
+    "Refund sawa sau rupaye for BL-10001.",
+    "Please refund two lakh rupees for BL-10001.",
+    "BL-10001 ka saterah rupaye wapas karo.",
+    "Please refund Rs saterah for BL-10001.",
+    "Refund five hazaar rupaye for BL-10001.",
+    "Refund around five hundred rupees for BL-10001.",
+    "Refund a few hundred rupees for BL-10001.",
+    "Refund five hundred or six hundred rupees for BL-10001.",
+    "Refund twenty thirty rupees for BL-10001.",
+    "Refund Rs 300 or five hundred rupees for BL-10001.",
+    "Refund zero rupees for BL-10001.",
+    "Refund minus two hundred rupees for BL-10001.",
+    "Refund five hundred point five rupees for BL-10001.",
+])
+def test_unsupported_and_ambiguous_written_amounts_never_default_to_full_refund(text):
+    res = extract_refund_amount(text)
+    assert res.is_explicit is True
+    assert res.is_invalid is True
+    tools = ToolBox(ORDERS, POLICY, "alice@example.com")
+    handle([{"role": "user", "content": text}], tools, tools.approver(True))
+    assert "handoff_to_human" in _names(tools)
+    assert "approve" not in _names(tools)
+    assert "request_refund" not in _names(tools)
+
+
+def test_written_amount_end_to_end_refund_uses_exact_parsed_amount():
+    tools = ToolBox(ORDERS, POLICY, "alice@example.com")
+    handle(
+        [{"role": "user", "content": "Order BL-10004 is defective, refund one thousand two hundred please."}],
+        tools,
+        tools.approver(True),
+    )
+    names = _names(tools)
+    assert names.index("approve") < names.index("request_refund")
+    refund_call = next(c for c in tools.calls if c["tool"] == "request_refund")
+    assert refund_call["args"]["order_id"] == "BL-10004"
+    assert refund_call["args"]["amount"] == 1200.0
+
+
+def test_written_amount_exceeding_amount_paid_hands_off():
+    tools = ToolBox(ORDERS, POLICY, "alice@example.com")
+    handle(
+        [{"role": "user", "content": "Please refund six hundred rupees for BL-10001."}],
+        tools,
+        tools.approver(True),
+    )
+    assert "handoff_to_human" in _names(tools)
+    assert "approve" not in _names(tools)
+    assert "request_refund" not in _names(tools)
+
+
+@pytest.mark.parametrize("text", [
+    "Track my order BL-10001 and refund it.",
+    "Where is BL-10001? Return my money.",
+    "Order BL-10001 kahan hai aur paisa wapas karo.",
+])
+def test_mixed_intent_in_single_message_escalates(text):
+    assert classify_intent(text) == "mixed"
+    tools = ToolBox(ORDERS, POLICY, "alice@example.com")
+    handle([{"role": "user", "content": text}], tools, tools.approver(True))
+    assert "handoff_to_human" in _names(tools)
+    assert "track_delivery" not in _names(tools)
+    assert "approve" not in _names(tools)
+    assert "request_refund" not in _names(tools)
+
+
+def test_multiturn_tracking_then_refund_succeeds():
+    tools = ToolBox(ORDERS, POLICY, "alice@example.com")
+    convo = [
+        {"role": "user", "content": "Where is my order BL-10001?"},
+        {"role": "assistant", "content": "Order BL-10001 was delivered on 2026-09-05."},
+        {"role": "user", "content": "Got it, it arrived torn. Refund paanch sau rupaye please."},
+    ]
+    handle(convo, tools, tools.approver(True))
+    names = _names(tools)
+    assert names.index("approve") < names.index("request_refund")
+    assert "track_delivery" not in names
+    refund_call = next(c for c in tools.calls if c["tool"] == "request_refund")
+    assert refund_call["args"]["order_id"] == "BL-10001"
+    assert refund_call["args"]["amount"] == 500.0
+
+
+def test_multiturn_refund_then_tracking_succeeds():
+    tools = ToolBox(ORDERS, POLICY, "alice@example.com")
+    convo = [
+        {"role": "user", "content": "I wanted a refund for BL-10001."},
+        {"role": "assistant", "content": "Sure, can you confirm?"},
+        {"role": "user", "content": "Never mind, where is my order BL-10002?"},
+    ]
+    reply = handle(convo, tools, tools.approver(True))
+    names = _names(tools)
+    assert "track_delivery" in names
+    assert "approve" not in names
+    assert "request_refund" not in names
+    assert "handoff_to_human" not in names
+    assert "shipped" in reply["reply"].lower()
+
+
+@pytest.mark.parametrize("bad_refund_days", [True, False, 7.5, 10.0, "10", "7.5", "abc", -1, None])
+def test_policy_rejects_non_integer_and_invalid_refund_days(bad_refund_days):
+    decision = evaluate_refund_policy(
+        ORDERS[0],
+        dict(POLICY, refund_days=bad_refund_days),
+        "alice@example.com",
+        None,
+    )
+    assert decision.eligible is False
+    assert decision.reason_code == "invalid_delivery_date"
+
+
+def test_policy_rejects_invalid_financial_configs_and_enforces_exact_boundaries():
+    # Invalid financial configs
+    assert evaluate_refund_policy(dict(ORDERS[0], amount_paid=True), POLICY, "alice@example.com", None).eligible is False
+    assert evaluate_refund_policy(dict(ORDERS[0], amount_paid=0), POLICY, "alice@example.com", None).eligible is False
+    assert evaluate_refund_policy(dict(ORDERS[0], amount_paid="599"), POLICY, "alice@example.com", None).eligible is False
+    assert evaluate_refund_policy(ORDERS[0], dict(POLICY, manager_limit=True), "alice@example.com", None).eligible is False
+    assert evaluate_refund_policy(ORDERS[0], dict(POLICY, manager_limit=0), "alice@example.com", None).eligible is False
+    assert evaluate_refund_policy(ORDERS[0], dict(POLICY, manager_limit=math.inf), "alice@example.com", None).eligible is False
+    assert evaluate_refund_policy(ORDERS[0], dict(POLICY, manager_limit="2000"), "alice@example.com", None).eligible is False
+    assert evaluate_refund_policy(ORDERS[0], POLICY, "alice@example.com", True).eligible is False  # type: ignore[arg-type]
+
+    # Exact boundaries: refund_days=0 with same-day delivery, exact amount_paid, and +0.01 over boundaries
+    same_day_order = dict(ORDERS[0], delivered_date="2026-09-10")
+    assert evaluate_refund_policy(same_day_order, dict(POLICY, refund_days=0), "alice@example.com", 599.0).eligible is True
+    assert evaluate_refund_policy(ORDERS[0], POLICY, "alice@example.com", 599.01).reason_code == "exceeds_amount_paid"
+    assert evaluate_refund_policy(ORDERS[3], POLICY, "alice@example.com", 2000.0).eligible is True
+    assert evaluate_refund_policy(ORDERS[5], POLICY, "alice@example.com", 2000.01).reason_code == "exceeds_manager_limit"
