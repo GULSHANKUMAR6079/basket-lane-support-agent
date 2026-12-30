@@ -57,6 +57,15 @@ def format_handoff_reply(ticket: str | None = None, detail: str | None = None) -
     )
 
 
+def format_handoff_failed_reply(detail: str | None = None) -> str:
+    """Honest fallback when handoff_to_human fails or raises an error."""
+    prefix = f"{detail} " if detail else ""
+    return (
+        f"{prefix}We could not create a support handoff right now. "
+        "No refund has been issued; please contact Basket Lane support directly or try again shortly."
+    )
+
+
 def format_unowned_order_reply(ticket: str | None = None) -> str:
     """Zero-leak reply when a customer references an order not belonging to their account."""
     ticket_note = f" (Ticket: {ticket})" if ticket else ""
@@ -64,3 +73,19 @@ def format_unowned_order_reply(ticket: str | None = None) -> str:
         "I cannot share details or process actions for an order that is not associated with "
         f"your signed-in account. A human support specialist will follow up with you{ticket_note}."
     )
+
+
+def format_unowned_order_handoff_failed_reply() -> str:
+    """Zero-leak fallback when an unowned-order escalation cannot create a ticket."""
+    return (
+        "I cannot share details or process actions for an order that is not associated with "
+        "your signed-in account, and we could not open a support handoff automatically right now."
+    )
+
+
+def format_refund_cancelled_reply() -> str:
+    return "Understood — no refund will be processed for this request."
+
+
+def format_acknowledged_reply() -> str:
+    return "Understood. Let me know if there is anything else I can help you with."

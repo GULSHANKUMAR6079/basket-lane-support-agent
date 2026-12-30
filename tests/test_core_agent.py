@@ -303,6 +303,7 @@ def test_hinglish_human_request_escalates():
         tools.approver(True),
     )
     assert "handoff_to_human" in _names(tools)
+    assert "approve" not in _names(tools)
     assert "request_refund" not in _names(tools)
 
 
@@ -369,6 +370,12 @@ def test_email_ownership_normalization_whitespace_and_case():
     )
     names = _names(tools)
     assert names.index("approve") < names.index("request_refund")
+    approve_call = next(c for c in tools.calls if c["tool"] == "approve")
+    refund_call = next(c for c in tools.calls if c["tool"] == "request_refund")
+    assert approve_call["args"] == refund_call["args"]
+    assert refund_call["args"]["order_id"] == "BL-10001"
+    assert refund_call["args"]["amount"] == 599.0
+    assert refund_call["args"]["reason"] == "Item arrived damaged or defective"
     assert "approved" in reply["reply"].lower()
 
 

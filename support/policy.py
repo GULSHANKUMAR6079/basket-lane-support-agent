@@ -5,6 +5,7 @@ import math
 from dataclasses import dataclass
 from datetime import date
 
+from support.parsing import AmountState
 from support.security import is_order_owned_by
 
 
@@ -40,6 +41,7 @@ def evaluate_refund_policy(
     customer_email: str,
     requested_amount: float | None,
     amount_is_invalid: bool = False,
+    amount_state: AmountState | None = None,
 ) -> PolicyDecision:
     """Evaluate all refund eligibility rules deterministically.
 
@@ -122,11 +124,18 @@ def evaluate_refund_policy(
             explanation="Order amount or policy limit could not be verified.",
         )
 
-    if amount_is_invalid:
+    if amount_is_invalid or amount_state == AmountState.INVALID_OR_AMBIGUOUS_AMOUNT:
         return PolicyDecision(
             eligible=False,
             reason_code="invalid_amount",
             explanation="The requested refund amount is invalid or ambiguous.",
+        )
+
+    if amount_state == AmountState.VALID_EXACT_AMOUNT and requested_amount is None:
+        return PolicyDecision(
+            eligible=False,
+            reason_code="invalid_amount",
+            explanation="An explicit refund amount was required but could not be verified.",
         )
 
     if requested_amount is None:

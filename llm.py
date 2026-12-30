@@ -1,10 +1,11 @@
 """A tiny client for any OpenAI-compatible chat endpoint, with tool calling. Standard library only.
 
-Set these (or put them in your shell profile):
-    LLM_BASE_URL  e.g. http://localhost:11434/v1  (Ollama, free, on your laptop)
-                  or https://<your-resource>.openai.azure.com/openai/v1  (Azure for Students)
-    LLM_MODEL     e.g. qwen2.5:7b or llama3.1 (Ollama), or your Azure deployment name
-    LLM_API_KEY   anything for Ollama; your key for Azure
+Set these environment variables (no .env file required):
+    LLM_BASE_URL  e.g. https://generativelanguage.googleapis.com/v1beta/openai/  (Google AI Studio Gemini)
+                  or https://<your-resource>.openai.azure.com/openai/v1  (Azure OpenAI)
+                  or http://localhost:11434/v1  (explicit local Ollama)
+    LLM_MODEL     e.g. gemini-3.5-flash-lite, your Azure deployment name, or qwen2.5:7b
+    LLM_API_KEY   your provider API key (optional only for explicit localhost endpoints)
     LLM_EXTRA     optional JSON added to every request, for a model's own settings,
                   e.g. {"reasoning_effort": "none"} (some GPT models need it for tool calls)
 
@@ -19,7 +20,22 @@ from __future__ import annotations
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
+
+
+class LLMConfigError(ValueError):
+    """Raised when no explicit LLM provider configuration is supplied in the environment."""
+
+
+def _is_gemini_endpoint(base_url: str) -> bool:
+    host = (urllib.parse.urlparse(base_url).hostname or "").lower()
+    return host == "generativelanguage.googleapis.com" or host.endswith(".googleapis.com")
+
+
+def _is_local_endpoint(base_url: str) -> bool:
+    host = (urllib.parse.urlparse(base_url).hostname or "").lower()
+    return host in ("localhost", "127.0.0.1", "::1")
 
 
 def _post(url: str, body: dict, headers: dict, timeout: float) -> dict:
@@ -40,13 +56,27 @@ def _post(url: str, body: dict, headers: dict, timeout: float) -> dict:
 
 def chat(messages: list[dict], tools: list[dict] | None = None, temperature: float = 0.0, timeout: int = 120) -> dict:
     """Send the chat and return the assistant's message: {"role": "assistant", "content": ..., "tool_calls": [...]}."""
-    base = os.environ.get("LLM_BASE_URL", "http://localhost:11434/v1").rstrip("/")
-    key = os.environ.get("LLM_API_KEY", "ollama")
-    body = {"model": os.environ.get("LLM_MODEL", "qwen2.5:7b"), "messages": messages, "temperature": temperature}
+    base = (os.environ.get("LLM_BASE_URL") or "").strip().rstrip("/")
+    model = (os.environ.get("LLM_MODEL") or "").strip()
+    key = (os.environ.get("LLM_API_KEY") or "").strip()
+
+    if not base or not model:
+        raise LLMConfigError("LLM provider is not configured: set LLM_BASE_URL and LLM_MODEL.")
+    if not key:
+        if _is_local_endpoint(base):
+            key = "ollama"
+        else:
+            raise LLMConfigError("LLM API key is not configured: set LLM_API_KEY.")
+
+    body: dict = {"model": model, "messages": messages, "temperature": temperature}
     if tools:
         body["tools"] = tools
     body.update(json.loads(os.environ.get("LLM_EXTRA") or "{}"))
-    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}", "api-key": key}
+
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
+    if not _is_gemini_endpoint(base):
+        headers["api-key"] = key
+
     return _post(f"{base}/chat/completions", body, headers, timeout)["choices"][0]["message"]
 
 

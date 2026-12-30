@@ -28,7 +28,7 @@ jobs:
         run: python data/generate.py --me ci@example.com
 
       - name: Byte-compile Python modules
-        run: python -m compileall -q support tests eval demo.py
+        run: python -m compileall -q support tests eval demo.py llm.py
 
       - name: Run pytest suite
         run: python -m pytest -v
